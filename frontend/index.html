@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <title>Shared Money Dashboard</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      padding: 20px;
+    }
+    h2 {
+      margin-top: 40px;
+    }
+    table {
+      border-collapse: collapse;
+      width: 100%;
+      margin-top: 10px;
+    }
+    th, td {
+      border: 1px solid #ccc;
+      padding: 8px;
+      text-align: center;
+    }
+    th {
+      background-color: #f4f4f4;
+    }
+    .summary {
+      display: flex;
+      gap: 20px;
+      flex-wrap: wrap;
+    }
+    .card {
+      border: 1px solid #ccc;
+      padding: 15px;
+      min-width: 200px;
+    }
+    button {
+      cursor: pointer;
+    }
+    .charts {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 30px;
+      margin-top: 30px;
+    }
+  </style>
+</head>
+<body>
+
+  <h2>Saldo per Akun</h2>
+  <div class="summary" id="account-summary"></div>
+
+  <div class="charts">
+    <div>
+      <h3>Cashflow Harian</h3>
+      <canvas id="cashflowChart"></canvas>
+    </div>
+    <div>
+      <h3>Saldo per Akun</h3>
+      <canvas id="accountChart"></canvas>
+    </div>
+  </div>
+
+  <h2>Input Transaksi</h2>
+  <form id="transaction-form">
+    <input type="number" id="amount" placeholder="Amount" required />
+    <select id="type">
+      <option value="income">Income</option>
+      <option value="expense">Expense</option>
+    </select>
+    <input type="text" id="category" placeholder="Category" required />
+    <input type="text" id="account" placeholder="Account (OVO, BCA)" required />
+    <input type="date" id="date" />
+    <input type="text" id="description" placeholder="Description (optional)" />
+    <button type="submit">Add</button>
+  </form>
+
+  <h2>Pemasukan</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Date</th>
+        <th>Category</th>
+        <th>Account</th>
+        <th>Amount</th>
+        <th>Description</th>
+        <th>Action</th>
+      </tr>
+    </thead>
+    <tbody id="income-table"></tbody>
+  </table>
+
+  <h2>Pengeluaran</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Date</th>
+        <th>Category</th>
+        <th>Account</th>
+        <th>Amount</th>
+        <th>Description</th>
+        <th>Action</th>
+      </tr>
+    </thead>
+    <tbody id="expense-table"></tbody>
+  </table>
+
+<script>
+const API_URL = "http://127.0.0.1:8000/transactions";
+const incomeTable = document.getElementById("income-table");
+const expenseTable = document.getElementById("expense-table");
+const summaryDiv = document.getElementById("account-summary");
+const form = document.getElementById("transaction-form");
+
+let cashflowChart, accountChart;
+
+function formatRupiah(v) {
+  return new Intl.NumberFormat("id-ID", {
+    style: "currency",
+    currency: "IDR",
+    minimumFractionDigits: 0
+  }).format(v);
+}
+
+function normalize(v) {
+  return v.trim().toLowerCase();
+}
+
+function display(v) {
+  return v.toUpperCase();
+}
+
+async function fetchTransactions() {
+  const res = await fetch(API_URL);
+  const data = await res.json();
+
+  incomeTable.innerHTML = "";
+  expenseTable.innerHTML = "";
+  summaryDiv.innerHTML = "";
+
+  const saldoAkun = {};
+  const cashflow = {};
+
+  data.forEach(trx => {
+    const date = trx.timestamp_input.slice(0,10);
+    const acc = normalize(trx.account);
+
+    if (!saldoAkun[acc]) saldoAkun[acc] = 0;
+    saldoAkun[acc] += trx.type === "income" ? trx.amount : -trx.amount;
+
+    if (!cashflow[date]) cashflow[date] = { income: 0, expense: 0 };
+    cashflow[date][trx.type] += trx.amount;
+
+    const tr = document.createElement("tr");
+    tr.innerHTML = `
+      <td>${date}</td>
+      <td>${trx.category}</td>
+      <td>${display(acc)}</td>
+      <td>${formatRupiah(trx.amount)}</td>
+      <td>${trx.description ?? ""}</td>
+      <td><button onclick="deleteTransaction(${trx.id})">Delete</button></td>
+    `;
+
+    trx.type === "income"
+      ? incomeTable.appendChild(tr)
+      : expenseTable.appendChild(tr);
+  });
+
+  // SUMMARY
+  Object.keys(saldoAkun).forEach(acc => {
+    const div = document.createElement("div");
+    div.className = "card";
+    div.innerHTML = `<strong>${display(acc)}</strong><p>${formatRupiah(saldoAkun[acc])}</p>`;
+    summaryDiv.appendChild(div);
+  });
+
+  renderCharts(saldoAkun, cashflow);
+}
+
+function renderCharts(saldoAkun, cashflow) {
+  const dates = Object.keys(cashflow).sort();
+  const incomeData = dates.map(d => cashflow[d].income);
+  const expenseData = dates.map(d => cashflow[d].expense);
+
+  if (cashflowChart) cashflowChart.destroy();
+  cashflowChart = new Chart(document.getElementById("cashflowChart"), {
+    type: "line",
+    data: {
+      labels: dates,
+      datasets: [
+        { label: "Income", data: incomeData },
+        { label: "Expense", data: expenseData }
+      ]
+    }
+  });
+
+  if (accountChart) accountChart.destroy();
+  accountChart = new Chart(document.getElementById("accountChart"), {
+    type: "bar",
+    data: {
+      labels: Object.keys(saldoAkun).map(display),
+      datasets: [{
+        label: "Saldo",
+        data: Object.values(saldoAkun)
+      }]
+    }
+  });
+}
+
+form.addEventListener("submit", async e => {
+  e.preventDefault();
+
+  const payload = {
+    amount: +amount.value,
+    type: type.value,
+    category: category.value,
+    account: normalize(account.value),
+    description: description.value || null,
+    date: date.value || null
+  };
+
+  await fetch(API_URL, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload)
+  });
+
+  form.reset();
+  fetchTransactions();
+});
+
+async function deleteTransaction(id) {
+  if (!confirm("Hapus transaksi ini?")) return;
+  await fetch(`${API_URL}/${id}`, { method: "DELETE" });
+  fetchTransactions();
+}
+
+fetchTransactions();
+</script>
+
+</body>
+</html>
